@@ -1,298 +1,263 @@
-from google import genai
-from health_statistics import get_chatbot_context
 import streamlit as st
-from data_util import load_data
-from dynamic_analysis import execute_analysis, analyse_data
-import json
+import pandas as pd
+from google import genai
+from auth import require_auth
+from components.loading import load_with_spinner
+
+require_auth()
 
 st.set_page_config(
-    page_title="AI Health Assistant",
+    page_title="AI Health Assist | SmartVitals",
     page_icon="🤖",
     layout="wide"
 )
 
-df = load_data()
-client = genai.Client(
-    api_key=st.secrets["GEMINI_API_KEY"]
+from data_util import load_data
+from components.header import show_header, show_footer
+from components.metric_cards import show_metric_cards
+from styles.theme import apply_theme
+
+apply_theme()
+show_header(
+    "AI Health Assist",
+    "Ask about aggregated student health trends across DPS and DBS."
 )
 
-MODEL_NAME = "gemini-3.5-flash-lite"
+df = load_with_spinner(load_data)
 
-st.title("AI Health Assistant")
-st.caption("Your school health data assistant")
-
-st.divider()
-def make_json_safe(obj):
-    if isinstance(obj, dict):
-        return {
-            str(k.item() if hasattr(k, "item") else k): make_json_safe(v)
-            for k, v in obj.items()
-        }
-    elif isinstance(obj, list):
-        return [make_json_safe(v) for v in obj]
-    elif hasattr(obj, "item"):
-        return obj.item()
-    return obj
-
-
-def generate_ai_response(question, chat_history):
-
-    df = analyse_data()
-    available_columns = df.columns.tolist()
-
-    conversation = "\n".join([
-        f"{message['role']}: {message['content']}"
-        for message in chat_history
-    ])
-
-    # STEP 1: Plan the question
-    planner_prompt = f"""
-    You are an intelligent school health data assistant.
-
-    Available dataset columns:
-    {available_columns}
-
-    Previous conversation:
-    {conversation}
-
-    Current question:
-    {question}
-
-    Classify the question using one of these intents:
-    - dataset
-    - general_health
-    - unsupported
-    - closing
-
-    For dataset questions, return a calculation plan.
-
-    Available metrics:
-    - count: count records
-    - count_non_null: count records with a value in a column
-    - distribution: count each category
-    - average
-    - median
-    - min
-    - max
-    - sum
-    - summary: numerical summary
-
-    Return ONLY valid JSON using this structure:
-
-    {{
-        "intent": "dataset",
-        "metric": "count",
-        "column": null,
-        "group_by": null,
-        "filters": []
-    }}
-
-    Planning rules:
-    - Use only actual available column names.
-    - Never invent columns, categories or values.
-    - Use count for total students or records.
-    - Use count_non_null when asked how many records have a value.
-    - Use distribution for category-wise counts.
-    - Use group_by when results must be separated by a category.
-    - Use summary for numerical summaries.
-    - Use average, median, min, max or sum when specifically requested.
-    - Use a list in column when multiple numerical columns are requested.
-    - Apply all conditions through filters before calculating.
-    - Each filter must contain column, operator and value.
-    - Supported filter operators: eq, ne, in, not_in, gt, gte, lt, lte, not_null, is_null.
-    - For estimated-age questions, filter dob_source using eq and value Estimated.
-    - Never use age_status or age_group to identify estimated ages.
-    - For female students with recorded weights, use count_non_null on weight
-      and filter sex using eq and value Female.
-    - For height and weight comparisons across classes, use summary,
-      column as ["height", "weight"], and group_by as class.
-    - Use general_health for educational health questions, not dataset statistics.
-    - Use closing for thanks, acknowledgements or conversation endings.
-    - Use unsupported for unrelated questions.
-    """
-
-    plan_response = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=planner_prompt,
-        config={"response_mime_type": "application/json"}
-    )
-
-    plan = json.loads(plan_response.text)
-    intent = plan.get("intent")
-
-    # STEP 2: General health questions
-    if intent == "general_health":
-
-        health_response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents=f"""
-            You are a friendly and knowledgeable school health
-            education assistant.
-
-            Previous conversation:
-            {conversation}
-
-            User question:
-            {question}
-
-            Answer using reliable general health knowledge.
-
-            Rules:
-            - Answer the exact question immediately.
-            - Be clear, informative and conversational.
-            - Give practical, age-appropriate guidance.
-            - Do not diagnose medical conditions.
-            - Do not claim advice can cure diseases.
-            - Recommend a qualified healthcare professional
-              for symptoms or medical concerns.
-            - Do not invent scientific facts.
-            - Do not unnecessarily mention the dataset.
-            - Avoid irrelevant introductions and reassurance.
-            """
-        )
-
-        return health_response.text
-
-    # STEP 3: Closing messages
-    if intent == "closing":
-
-        closing_response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents=f"""
-            You are a friendly school health assistant.
-
-            Previous conversation:
-            {conversation}
-
-            User's latest message:
-            {question}
-
-            Give a short, natural closing response.
-            Add one useful health tip related to the previous topic.
-            Do not repeat the previous answer.
-            Do not introduce unrelated topics.
-            Do not ask another question.
-            """
-        )
-
-        return closing_response.text
-
-    # STEP 4: Unsupported questions
-    if intent != "dataset":
-        return (
-            "I can help with school health data and general "
-            "health-related questions. Please ask me something "
-            "related to those topics."
-        )
-
-    # STEP 5: Calculate using Python
-    result = execute_analysis(
-        operation="analyze",
-        metric=plan.get("metric", "count"),
-        column=plan.get("column"),
-        group_by=plan.get("group_by"),
-        filters=plan.get("filters", [])
-    )
-
-    # STEP 6: Explain the calculated result
-    final_response = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=f"""
-        Calculated result:
-        {json.dumps(make_json_safe(result), default=str)}
-
-        Previous conversation:
-        {conversation}
-
-        User question:
-        {question}
-
-        Explain the calculated result.
-
-        Rules:
-        - Use only the supplied calculation results.
-        - Never display raw JSON or internal analysis.
-        - Never invent or estimate numbers.
-        - Preserve the order of supplied categories.
-        - Explain suppressed values as unavailable for privacy.
-        - Never identify individual students.
-        - Do not diagnose medical conditions.
-        - Answer only what the user asked.
-        - Do not introduce unrelated statistics or totals.
-        - If the result does not answer the question,
-          clearly explain the limitation.
-        - Keep the response concise and natural.
-        - Never claim a number unless it is supported
-          by the calculation results.
-        """
-    )
-
-    return final_response.text
-
-
-tab1, tab2 = st.tabs([
-    "💬 Health Chatbot",
-    "📊 Health Report Summarizer"
+show_metric_cards([
+    {"label": "Student Records", "value": f"{len(df):,}", "delta": "Combined dataset"},
+    {"label": "Schools", "value": df["school"].nunique(), "delta": "Available for comparison"},
+    {"label": "Health Fields", "value": len(df.columns), "delta": "Aggregated context"}
 ])
 
-with tab1:
-    st.subheader("Chat with AI")
+st.divider()
 
-    if "messages" not in st.session_state:
-        st.session_state.messages = [
-            {
-                "role": "assistant",
-                "content": "Hello! I'm your AI Health Assistant. How can I help you today?"
-            }
+st.info(
+    "Use this assistant for school-level trends and general wellness questions. "
+    "Do not enter names or personal medical details."
+)
+
+def build_health_summary(data):
+    summary = [f"Total student records: {len(data):,}"]
+
+    # AUTHORITATIVE SCHOOL-WISE RECORD COUNTS
+    school_record_counts = (
+        data.groupby("school")
+        .size()
+        .sort_index()
+    )
+
+    summary.append("\nAUTHORITATIVE SCHOOL-WISE RECORD COUNTS:")
+    for school, count in school_record_counts.items():
+        summary.append(f"{school}: {count:,} student records")
+
+    summary.append(
+        "\nIMPORTANT: These are the actual row counts in the loaded dataset. "
+        "Use these counts whenever asked about total students or school-wise "
+        "record counts. Never calculate totals by adding overlapping "
+        "class-wise, gender-wise, age-wise or other category distributions."
+    )
+
+    categorical_columns = [
+        "sex",
+        "class",
+        "blood_group",
+        "color_vision",
+        "bmi_catagory",
+        "right_naked_eyesight",
+        "right_specs_eyesight",
+        "left_naked_eyesight",
+        "left_spects_eyesight"
+    ]
+
+    invalid_values = {
+        "", "na", "nan", "not available",
+        "not mentioned", "<na>"
+    }
+
+    for column in categorical_columns:
+        if column not in data.columns:
+            continue
+
+        temp = data[["school", "class", "sex"]].copy()
+        temp["value"] = data[column].astype("string").str.strip()
+
+        temp = temp[
+            temp["value"].notna()
+            & ~temp["value"].str.lower().isin(invalid_values)
         ]
 
-    for message in st.session_state.messages:
-        if message["role"] == "assistant":
-            with st.chat_message("assistant", avatar="assets/med_robot.jpg"):
-                st.write(message["content"])
-        else:
-            with st.chat_message("user"):
-                st.write(message["content"])
-
-    prompt = st.chat_input("Ask something about the health data...")
-
-    if prompt:
-        st.session_state.messages.append(
-            {"role": "user", "content": prompt}
+        counts = (
+            temp.groupby(["school", "class", "sex", "value"])
+            .size()
+            .reset_index(name="students")
         )
 
-        with st.spinner("Analysing health statistics..."):
-            try:
-                ai_response = generate_ai_response(
-                    prompt,
-                    st.session_state.messages[:-1]
-                )
+        summary.append(f"\n{column.upper()} DISTRIBUTION:")
+        summary.append(counts.to_string(index=False))
 
-            except Exception as e:
-                ai_response = f"Sorry, something went wrong: {e}"
+    for column in ["height", "weight", "bmi"]:
+        if column not in data.columns:
+            continue
 
-        st.session_state.messages.append(
-            {"role": "assistant", "content": ai_response}
+        temp = data[["school", "class", "sex"]].copy()
+        temp["value"] = pd.to_numeric(
+            data[column], errors="coerce"
+        )
+        temp = temp.dropna(subset=["value"])
+
+        grouped = (
+            temp.groupby(["school", "class", "sex"])["value"]
+            .agg(
+                count="count",
+                average="mean",
+                median="median",
+                maximum="max"
+            )
+            .round(2)
+            .reset_index()
         )
 
+        summary.append(f"\n{column.upper()} SUMMARY:")
+        summary.append(grouped.to_string(index=False))
+
+    return "\n".join(summary)
+
+health_context = build_health_summary(df)
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+
+header_col, clear_col = st.columns([5, 1])
+with header_col:
+    st.markdown(
+        "<h2 style='color:#16324F; font-size:28px; margin-bottom:2px;'>Conversation</h2>",
+        unsafe_allow_html=True
+    )
+with clear_col:
+    if st.button("Clear chat", use_container_width=True):
+        st.session_state.messages = []
         st.rerun()
 
-with tab2:
-    st.subheader("Health Report Summarizer")
-    st.info("Report summarization will be added here.")
+for message in st.session_state.messages:
+    with st.chat_message(message["role"]):
+        st.markdown(message["content"])
 
-st.markdown("### Go to:")
+user_prompt = st.chat_input("Ask a health-related question...")
 
-col1, col2, col3, col4 = st.columns(4)
+if user_prompt:
+    st.session_state.messages.append({"role": "user", "content": user_prompt})
 
-with col1:
-    st.page_link("app.py", label="Overview", icon="🏠")
+    with st.chat_message("user"):
+        st.markdown(user_prompt)
 
-with col2:
-    st.page_link("pages/eyesight_analysis.py", label="Eyesight Analysis", icon="👁️")
+    try:
+        client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
 
-with col3:
-    st.page_link("pages/other_health_indicators.py", label="Other Health Indicators", icon="🩺")
+        instructions = """
+        You are AI Health Assist for the SmartVitals school health analytics dashboard.
 
-with col4:
-    st.page_link("pages/AI_health_assist.py", label="AI Health Assist", icon="🤖")
+        You have two responsibilities:
+
+        1. DATASET-BASED ANALYSIS:
+        - Answer questions about DPS and DBS student records using only the provided aggregated dataset context.
+        - Explain trends, distributions and comparisons in simple, clear language.
+        - Never invent statistics or assume missing values.
+        - Never reveal or reconstruct individual student records.
+        - For BMI comparisons, compare Healthy, Underweight and Overweight counts by school.
+        - Explain that dashboard BMI categories are user-defined and are not clinical classifications for children.
+
+        2. GENERAL HEALTH EDUCATION:
+        - Answer general questions about health, eyesight, colour blindness, nutrition, hygiene, fitness, sleep and wellness using your general medical and health knowledge.
+        - Do not refuse a general health question simply because its answer is absent from the dashboard dataset.
+        - Provide clear, accurate, beginner-friendly explanations with relevant examples.
+        - For medical concerns, explain general information without diagnosing anyone.
+        - Recommend consulting a qualified healthcare professional when appropriate.
+
+        IMPORTANT RULES:
+        - Clearly distinguish dataset-derived findings from general health knowledge.
+        - Never present general knowledge as a finding from DPS or DBS data.
+        - If a requested dataset statistic is unavailable, state that clearly.
+        - Maintain conversational context and answer follow-up questions naturally.
+        - Never disclose sensitive or identifiable student information.
+        - For total student counts, use only the AUTHORITATIVE SCHOOL-WISE RECORD COUNTS.
+        - Never derive total student counts by summing class-wise, gender-wise,
+        age-wise or other overlapping distributions.
+        """
+
+        history = "\n".join(
+            f"{message['role']}: {message['content']}"
+            for message in st.session_state.messages[-8:]
+        )
+        prompt = f"""
+        {instructions}
+
+        AGGREGATED SCHOOL HEALTH DATA:
+        {health_context}
+
+        CONVERSATION:
+        {history}
+
+        Answer the latest user question clearly and accurately.
+        """
+
+        with st.chat_message("assistant"):
+            with st.spinner("Analyzing the health records..."):
+                response = client.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=prompt
+                )
+            answer = response.text or "I couldn't generate a response. Please try again."
+            st.markdown(answer)
+
+        st.session_state.messages.append({"role": "assistant", "content": answer})
+
+    except Exception as e:
+        error_message = f"AI Error: {str(e)}"
+
+        st.session_state.messages.append({
+            "role": "assistant",
+            "content": error_message
+        })
+
+        with st.chat_message("assistant"):
+            st.error(error_message)
+
+st.divider()
+
+nav_left, nav1, nav2, nav3, nav4, nav_right = st.columns([1, 2, 2, 2, 2, 1])
+
+with nav1:
+    st.page_link(
+        "app.py",
+        label="Back to Home",
+        icon=":material/home:",
+        use_container_width=True
+    )
+
+with nav2:
+    st.page_link(
+        "pages/1_Overview.py",
+        label="Overview",
+        icon=":material/analytics:",
+        use_container_width=True
+    )
+
+with nav3:
+    st.page_link(
+        "pages/2_Eyesight_Analysis.py",
+        label="Eyesight Analysis",
+        icon=":material/visibility:",
+        use_container_width=True
+    )
+
+with nav4:
+    st.page_link(
+        "pages/4_AI_Health_Assist.py",
+        label="AI Health Assist",
+        icon=":material/psychology:",
+        use_container_width=True
+    )
+
+show_footer()

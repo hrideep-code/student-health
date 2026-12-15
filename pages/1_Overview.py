@@ -1,373 +1,681 @@
+
 import streamlit as st
 import pandas as pd
 import plotly.express as px
-from data_util import load_data
+from auth import require_auth
+from components.loading import load_with_spinner
+from openpyxl import load_workbook
 
-px.defaults.template = "plotly_white"
+require_auth()
 
 st.set_page_config(
-    page_title="Overview | Student Health",
-    page_icon="🏥",
+    page_title="Overview | SmartVitals",
+    page_icon="📊",
     layout="wide"
 )
 
-df = load_data()
+from components.header import show_header, show_footer
+from components.metric_cards import show_metric_cards
+from components.charts import style_chart
+from styles.theme import apply_theme
 
-df["check_year"] = df["checkup_parsed"].dt.year
-df["class"] = (
-    df["class"]
-    .fillna("Not Available")
-    .astype(str)
-    .str.strip()
-    .str.replace(r"\.0$", "", regex=True)
+from data_util import load_data, save_edited_data
+
+apply_theme()
+
+show_header(
+    "Health Data Overview",
+    "<span style='color:#FFFFFF !important;'>Monitor student demographics and explore school-wise health records.</span>"
 )
 
-st.title("🏥 Student Health Analysis Dashboard")
-st.caption("School Health Check-up Data Analysis")
+df = load_with_spinner(load_data)
 
-st.subheader("📊 Dataset Overview")
+# Standardise colour vision labels
+df["color_vision"] = (
+    df["color_vision"]
+    .astype("string")
+    .str.strip()
+    .str.title()
+)
 
-col1, col2, col3, col4, col5 = st.columns(5)
+show_metric_cards([
+    {
+        "label": "Total Records",
+        "value": f"{len(df):,}",
+        "delta": "Combined dataset"
+    },
+    {
+        "label": "Total Columns",
+        "value": len(df.columns),
+        "delta": "Standardized fields"
+    },
+    {
+        "label": "Schools",
+        "value": df["school"].nunique(),
+        "delta": "Participating schools"
+    },
+    {
+        "label": "Data Availability",
+        "value": f"{(df.notna().sum().sum() / df.size * 100):.1f}%",
+        "delta": "Across all fields"
+    }
+])
 
-with col1:
-    st.metric("Total Records", f"{len(df):,}")
+summary1, summary2 = st.columns(2, gap="medium")
 
-with col2:
+valid_check_years = pd.to_numeric(df["check_year"], errors="coerce").dropna()
+latest_year = int(valid_check_years.max()) if not valid_check_years.empty else None
+
+school_record_counts = df["school"].value_counts()
+top_school = (
+    school_record_counts.index[0]
+    if not school_record_counts.empty
+    else "Not Available"
+)
+top_school_records = (
+    int(school_record_counts.iloc[0])
+    if not school_record_counts.empty
+    else 0
+)
+
+with summary1:
     st.metric(
-        "Estimated Age Records",
-        f"{(df['dob_source'] == 'Estimated').sum():,}"
+        "Latest Data Year",
+        str(latest_year) if latest_year is not None else "Not Available"
     )
 
-with col3:
+with summary2:
     st.metric(
-        "Valid Records",
-        f"{(df['age_status'] == 'Valid').sum():,}"
+        "Largest School Dataset",
+        top_school,
+        f"{top_school_records:,} records"
     )
-
-with col4:
-    st.metric("Total Columns", len(df.columns))
 
 st.divider()
 
-st.success("Dataset loaded successfully!")
+st.markdown(
+    "<h2 style='color:#16324F; font-size:28px; margin-bottom:2px;'>Student Demographics</h2>",
+    unsafe_allow_html=True
+)
+st.markdown(
+    "<p style='color:#FFFFFF !important; font-size:14px;'>Explore the distribution of students across schools, gender and classes.</p>",
+    unsafe_allow_html=True
+)
 
-# CLASS ORDER
-class_order = [
-    "Playgroup", "Nursery", "LKG", "UKG", "KG"
-] + [
-    str(i) for i in range(1, 13)
-] + [
-    "BCOM", "Unclassified", "Not Available"
-]
+# YEAR-WISE DATA COLLECTION
+collection_years = (
+    pd.to_numeric(df["check_year"], errors="coerce")
+    .dropna()
+    .astype(int)
+)
 
-# CHECK-UP YEAR DISTRIBUTION
+first_year = int(collection_years.min()) if not collection_years.empty else 1998
+last_year = 2026
+all_years = list(range(first_year, last_year + 1))
 
-st.subheader("Check-up Year Distribution")
-
-year_data = df.copy()
-
-year_data["Year"] = year_data["checkup_parsed"].dt.year
-
-year_data = year_data[
-    year_data["Year"] >= 1990
-]
-year_data["Year"] = year_data["Year"].astype(int).astype(str)
-
-year_data = (
-    year_data.groupby(["Year", "school"])
+year_counts = (
+    df.assign(
+        check_year=pd.to_numeric(df["check_year"], errors="coerce")
+    )
+    .dropna(subset=["check_year"])
+    .groupby(["check_year", "school"])
     .size()
     .reset_index(name="Records")
 )
+year_counts["check_year"] = year_counts["check_year"].astype(int)
+year_counts = (
+    year_counts.set_index(["check_year", "school"])
+    .reindex(
+        pd.MultiIndex.from_product(
+            [all_years, sorted(df["school"].dropna().unique())],
+            names=["check_year", "school"]
+        ),
+        fill_value=0
+    )
+    .reset_index()
+)
 
 fig_year = px.bar(
-    year_data,
-    x="Year",
+    year_counts,
+    x="check_year",
     y="Records",
     color="school",
     barmode="group",
+    color_discrete_map={
+        "DPS": "#159A9C",
+        "DBS": "#2878B5"
+    }
+)
+fig_year.update_traces(
+    marker_line_width=0,
+    hovertemplate="<b>%{x}</b><br>%{fullData.name}: %{y:,} records<extra></extra>"
+)
+fig_year.update_layout(
+    height=380,
+    title=dict(
+        text="Year-wise Data Collection",
+        font=dict(size=17, color="#142D4E"),
+        x=0.03
+    ),
+    xaxis=dict(
+        title="Collection Year",
+        tickmode="array",
+        tickvals=[
+            year for year in all_years
+            if year == first_year
+            or year == last_year
+            or (year - first_year) % 2 == 0
+        ],
+        ticktext=[
+            str(year) for year in all_years
+            if year == first_year
+            or year == last_year
+            or (year - first_year) % 2 == 0
+        ],
+        tickangle=-45
+    ),
+    yaxis=dict(
+        title="Number of Records",
+        rangemode="tozero"
+    ),
+    legend_title_text="School",
+    bargap=0.18,
+    margin=dict(l=20, r=20, t=70, b=70),
+    uniformtext_minsize=8,
+    uniformtext_mode="hide",
+    hovermode="x unified",
+    hoverlabel=dict(
+        bgcolor="white",
+        bordercolor="#CBD5E1",
+        font=dict(color="#334155", size=12)
+    )
+)
+fig_year = style_chart(fig_year, height=380)
+
+with st.container(key="overview_year_collection_card"):
+    st.plotly_chart(fig_year, width="stretch")
+
+# YEAR-WISE HEALTH CHECK-UP TREND
+
+trend_data = (
+    year_counts.groupby("check_year", as_index=False)["Records"]
+    .sum()
+)
+
+fig_trend = px.line(
+    trend_data,
+    x="check_year",
+    y="Records",
+    markers=True,
+    color_discrete_sequence=["#159A9C"]
+)
+
+fig_trend.update_traces(
+    line=dict(width=3),
+    marker=dict(size=8),
+    hovertemplate="<b>Year %{x}</b><br>%{y:,} health check-ups<extra></extra>"
+)
+
+fig_trend.update_layout(
+    height=380,
+    title=dict(
+        text="Year-wise Health Check-up Trend",
+        font=dict(size=17, color="#142D4E"),
+        x=0.03
+    ),
+    xaxis_title="Check-up Year",
+    yaxis_title="Number of Health Check-ups",
+    yaxis=dict(rangemode="tozero"),
+    margin=dict(l=20, r=20, t=70, b=50),
+    hovermode="x unified",
+    hoverlabel=dict(
+        bgcolor="white",
+        bordercolor="#CBD5E1",
+        font=dict(color="#334155", size=12)
+    )
+)
+
+fig_trend = style_chart(fig_trend, height=380)
+
+# MONTHLY HEALTH CHECK-UP DISTRIBUTION
+
+checkup_dates = pd.to_datetime(
+    df["checkup_date"],
+    dayfirst=True,
+    errors="coerce"
+)
+
+month_counts = (
+    checkup_dates.dt.month
+    .value_counts()
+    .reindex(range(1, 13), fill_value=0)
+    .rename_axis("Month")
+    .reset_index(name="Records")
+)
+
+month_names = {
+    1: "January", 2: "February", 3: "March",
+    4: "April", 5: "May", 6: "June",
+    7: "July", 8: "August", 9: "September",
+    10: "October", 11: "November", 12: "December"
+}
+
+month_counts["Month"] = month_counts["Month"].map(month_names)
+
+fig_month = px.bar(
+    month_counts,
+    x="Month",
+    y="Records",
     text="Records",
-    title="Number of Check-ups by Year and School",
-    category_orders={"Year": sorted(year_data["Year"].unique())}
+    color_discrete_sequence=["#2878B5"],
+    category_orders={"Month": list(month_names.values())}
 )
 
-year_selection = st.plotly_chart(
-    fig_year,
-    use_container_width=True,
-    on_select="rerun",
-    selection_mode="points",
-    key="year_chart"
+fig_month.update_traces(
+    textposition="outside",
+    marker_line_width=0,
+    hovertemplate="<b>%{x}</b><br>%{y:,} check-ups<extra></extra>"
 )
 
-if year_selection.selection.points:
+fig_month.update_layout(
+    height=380,
+    title=dict(
+        text="Monthly Health Check-up Distribution",
+        font=dict(size=17, color="#142D4E"),
+        x=0.03
+    ),
+    xaxis_title="Month",
+    yaxis_title="Number of Check-ups",
+    yaxis=dict(rangemode="tozero"),
+    margin=dict(l=20, r=20, t=70, b=50),
+    hovermode="x unified"
+)
 
-    selected_year = int(float(year_selection.selection.points[0]["x"]))
+fig_month = style_chart(fig_month, height=380)
 
-    selected_data = df[
-        df["checkup_parsed"].dt.year == selected_year
-    ]
+# DISPLAY BOTH GRAPHS SIDE BY SIDE
 
-    st.divider()
-    st.subheader(f"Check-up Details – {selected_year}")
+col1, col2 = st.columns(2, gap="small")
 
-    col1, col2, col3 = st.columns(3)
+with col1:
+    with st.container(key="overview_trend_card"):
+        st.plotly_chart(fig_trend, width="stretch")
 
-    col1.metric("Total Records", f"{len(selected_data):,}")
+with col2:
+    with st.container(key="overview_month_card"):
+        st.plotly_chart(fig_month, width="stretch")
 
-    col2.metric(
-        "Male Students",
-        f"{(selected_data['sex'].str.lower() == 'male').sum():,}"
+st.write("")
+
+chart1, chart2 = st.columns(2, gap="small")
+
+gender_counts = (
+    df.groupby(["school", "sex"])
+    .size()
+    .reset_index(name="Students")
+)
+
+# GENDER DISTRIBUTION
+with chart1:
+
+    fig_gender = px.bar(
+        gender_counts,
+        x="school",
+        y="Students",
+        color="sex",
+        barmode="group",
+        text="Students",
+        color_discrete_sequence=["#2878B5", "#20A39E"]
     )
 
-    col3.metric(
-        "Female Students",
-        f"{(selected_data['sex'].str.lower() == 'female').sum():,}"
+    fig_gender.update_traces(
+        textposition="outside",
+        textfont=dict(size=11),
+        marker_line_width=0,
+        hovertemplate="<b>%{x}</b><br>%{fullData.name}: %{y:,} students<extra></extra>"
     )
 
-    # CLASS-WISE DISTRIBUTION FOR SELECTED YEAR
+    fig_gender.update_layout(
+        height=420,
+        title=dict(
+            text="Gender Distribution",
+            font=dict(size=17, color="#142D4E"),
+            x=0.03
+        ),
+        xaxis_title="School",
+        yaxis_title="Number of Students",
+        legend_title_text="Gender",
+        bargap=0.3,
+        margin=dict(l=20, r=20, t=85, b=40),
+        uniformtext_minsize=9,
+        uniformtext_mode="hide",
+        hovermode="x unified",
+        hoverlabel=dict(
+            bgcolor="white",
+            bordercolor="#CBD5E1",
+            font=dict(color="#334155", size=12)
+        )
+    )
 
-    st.write("**Class-wise Distribution**")
+    fig_gender = style_chart(fig_gender, height=420)
+
+    with st.container(key="overview_gender_card"):
+        st.plotly_chart(fig_gender, width="stretch")
+
+# CLASS DISTRIBUTION
+with chart2:
 
     class_counts = (
-        selected_data.groupby(["class", "school"])
+        df.groupby(["school", "class"])
         .size()
         .reset_index(name="Students")
     )
 
-    fig_class_selected = px.bar(
+    available_classes = (
+        df["class"].fillna("Not Available").astype(str).unique().tolist()
+    )
+
+    preschool = ["Playgroup", "Nursery", "LKG", "UKG"]
+
+    numeric_classes = sorted(
+        [value for value in available_classes if value.isdigit()],
+        key=int
+    )
+
+    other_classes = sorted(
+        [
+            value for value in available_classes
+            if value not in preschool
+            and not value.isdigit()
+        ]
+    )
+
+    class_order = (
+        [value for value in preschool if value in available_classes]
+        + numeric_classes
+        + other_classes
+    )
+
+    fig_class = px.bar(
         class_counts,
         x="class",
         y="Students",
         color="school",
         barmode="group",
-        text="Students",
-        title="Class-wise Distribution by School",
-        category_orders={"class": class_order}
+        category_orders={"class": class_order},
+        color_discrete_map={
+            "DPS": "#159A9C",
+            "DBS": "#2878B5"
+        }
     )
 
-    fig_class_selected.update_traces(textposition="inside")
+    fig_class.update_traces(
+        marker_line_width=0,
+        hovertemplate="<b>Class %{x}</b><br>%{fullData.name}: %{y:,} students<extra></extra>"
+    )
 
-    st.plotly_chart(
-        fig_class_selected,
+    fig_class.update_layout(
+        height=420,
+        title=dict(
+            text="Class-wise Student Distribution",
+            font=dict(size=17, color="#142D4E"),
+            x=0.03
+        ),
+        xaxis_title="Class",
+        yaxis_title="Number of Students",
+        legend_title_text="School",
+        bargap=0.25,
+        margin=dict(l=20, r=20, t=85, b=40),
+        hovermode="x unified",
+        hoverlabel=dict(
+            bgcolor="white",
+            bordercolor="#CBD5E1",
+            font=dict(color="#334155", size=12)
+        )
+    )
+
+    fig_class = style_chart(fig_class, height=420)
+
+    with st.container(key="overview_class_card"):
+        st.plotly_chart(fig_class, width="stretch")
+
+st.divider()
+
+st.markdown(
+    "<h2 style='color:#16324F; font-size:28px; margin-bottom:2px;'>Student Records</h2>",
+    unsafe_allow_html=True
+)
+st.markdown(
+    "<p style='color:#FFFFFF !important; font-size:14px;'>Explore and filter the combined student health dataset.</p>",
+    unsafe_allow_html=True
+)
+
+filter_columns = ["school", "class", "sex", "color_vision"]
+
+with st.expander("View and filter student records", expanded=False):
+
+    st.markdown("**Filter Records**")
+    st.caption("Use the filters below to narrow down the displayed records.")
+
+    col1, col2, col3, col4 = st.columns(4, gap="medium")
+
+    filter_selections = {}
+
+    for col, column_name in zip(
+        [col1, col2, col3, col4],
+        filter_columns
+    ):
+
+        options = (
+            df[column_name]
+            .fillna("Not Available")
+            .astype(str)
+            .unique()
+            .tolist()
+        )
+
+        if column_name == "class":
+
+            preschool = ["Playgroup", "Nursery", "LKG", "UKG"]
+
+            numeric_classes = sorted(
+                [x for x in options if x.isdigit()],
+                key=int
+            )
+
+            special = ["Unclassified", "Not Available"]
+
+            options = (
+                [x for x in preschool if x in options]
+                + numeric_classes
+                + sorted([
+                    x for x in options
+                    if x not in preschool
+                    and not x.isdigit()
+                    and x not in special
+                ])
+                + [x for x in special if x in options]
+            )
+
+        else:
+            options = sorted(options)
+
+        with col:
+            filter_selections[column_name] = st.multiselect(
+                column_name.replace("_", " ").title(),
+                options,
+                default=[],
+                key=f"filter_{column_name}"
+            )
+
+    # APPLY FILTERS
+    filtered_df = df.copy()
+
+    for column_name, selected_values in filter_selections.items():
+
+        if selected_values:
+            filtered_df = filtered_df[
+                filtered_df[column_name]
+                .fillna("Not Available")
+                .astype(str)
+                .isin(selected_values)
+            ]
+
+    # RECORD COUNT
+    st.write("")
+
+    active_filter_count = sum(
+        1
+        for column_name, selected_values in filter_selections.items()
+        if len(selected_values) > 0
+    )
+
+    selected_percentage = (
+        len(filtered_df) / len(df) * 100
+        if len(df) > 0
+        else 0
+    )
+
+    count_col, percent_col, download_col = st.columns([2, 2, 1])
+
+    with count_col:
+        st.metric(
+            "Records Matching Selected Filters",
+            f"{len(filtered_df):,}",
+            f"{active_filter_count} active filters"
+        )
+
+    with percent_col:
+        st.metric(
+            "Share of Full Dataset",
+            f"{selected_percentage:.2f}%"
+        )
+
+    with download_col:
+        st.write("")
+        st.download_button(
+            "Download CSV",
+            data=filtered_df.to_csv(index=False).encode("utf-8"),
+            file_name="smartvitals_filtered_records.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
+
+    # EDITABLE DATA TABLE
+    with st.container(border=True):
+
+        st.markdown("**Student Health Records**")
+
+        st.caption(
+            "Edit records directly in the table. "
+            "You can also add or delete rows."
+        )
+
+        editor_df = filtered_df.copy()
+
+        editor_df["height"] = pd.to_numeric(
+            editor_df["height"], errors="coerce"
+        ).astype("Float64")
+
+        editor_df["weight"] = pd.to_numeric(
+            editor_df["weight"], errors="coerce"
+        ).astype("Float64")
+
+        editor_df["class"] = editor_df["class"].astype("string")
+        editor_df["age"] = editor_df["age"].astype("string")
+
+        edited_df = st.data_editor(
+            editor_df,
+            width="stretch",
+            height=520,
+            hide_index=True,
+            num_rows="dynamic",
+            disabled=["_source_file", "_source_row", "school"],
+            column_config={
+                "_source_file": None,
+                "_source_row": None
+            },
+            key="student_records_editor"
+        )
+
+        if st.button(
+            "💾 Save Changes to Excel",
+            type="primary",
+            use_container_width=True,
+            key="save_student_records"
+        ):
+            try:
+                edited_rows = st.session_state.get(
+                    "student_records_editor", {}
+                ).get("edited_rows", {})
+
+                if not edited_rows:
+                    st.warning(
+                        "No edits detected. Change a cell in the table, "
+                        "then click Save Changes to Excel."
+                    )
+
+                else:
+                    updated_count, saved_files = save_edited_data(
+                        edited_df,
+                        edited_rows
+                    )
+
+                    if updated_count:
+                        st.success(
+                            f"{updated_count} cell(s) updated successfully!"
+                        )
+                        st.info(
+                            "Updated files: "
+                            + ", ".join(sorted(saved_files))
+                        )
+
+                    else:
+                        st.warning(
+                            "Edits were detected, but no matching Excel "
+                            "cells were updated. Check the column mappings "
+                            "and source-row tracking in data_util.py."
+                        )
+
+            except Exception as e:
+                st.error(f"Error saving changes: {e}")
+
+st.divider()
+
+# NAVIGATION CARDS
+
+nav_left, nav1, nav2, nav3, nav4, nav_right = st.columns([1, 2, 2, 2, 2, 1])
+
+with nav1:
+    st.page_link(
+        "app.py",
+        label="Home",
+        icon=":material/home:",
         use_container_width=True
     )
 
-    # FILTER RECORDS
-
-    st.write("**Filter Records**")
-
-    filter_col1, filter_col2, filter_col3 = st.columns(3)
-
-    with filter_col1:
-        selected_class = st.multiselect(
-            "Class",
-            sorted(selected_data["class"].dropna().astype(str).unique())
-        )
-
-    with filter_col2:
-        selected_gender = st.multiselect(
-            "Gender",
-            sorted(selected_data["sex"].dropna().astype(str).unique())
-        )
-
-    with filter_col3:
-        selected_age = st.multiselect(
-            "Age Group",
-            sorted(selected_data["age_group"].dropna().astype(str).unique())
-        )
-
-    table_data = selected_data.copy()
-
-    if selected_class:
-        table_data = table_data[
-            table_data["class"].astype(str).isin(selected_class)
-        ]
-
-    if selected_gender:
-        table_data = table_data[
-            table_data["sex"].astype(str).isin(selected_gender)
-        ]
-
-    if selected_age:
-        table_data = table_data[
-            table_data["age_group"].astype(str).isin(selected_age)
-        ]
-
-    # FORMAT DATES FOR DISPLAY ONLY
-
-    table_data["dob"] = table_data["dob_parsed"].dt.strftime("%d-%m-%Y")
-    table_data["checkup_date"] = table_data["checkup_parsed"].dt.strftime("%d-%m-%Y")
-    table_data["check_year"] = table_data["checkup_parsed"].dt.year
-
-    table_data["class"] = (
-        table_data["class"]
-        .fillna("Not Available")
-        .astype(str)
-        .str.strip()
+with nav2:
+    st.page_link(
+        "pages/2_Eyesight_Analysis.py",
+        label="Eyesight Analysis",
+        icon=":material/visibility:",
+        use_container_width=True
     )
 
-    table_data["class"] = pd.Categorical(
-        table_data["class"],
-        categories=class_order,
-        ordered=True
+with nav3:
+    st.page_link(
+        "pages/3_Other_Health_Indicators.py",
+        label="Health Indicators",
+        icon=":material/medical_services:",
+        use_container_width=True
     )
 
-    table_data = table_data.sort_values(
-        by="class"
+with nav4:
+    st.page_link(
+        "pages/4_AI_Health_Assist.py",
+        label="AI Health Assist",
+        icon=":material/psychology:",
+        use_container_width=True
     )
 
-    st.dataframe(
-        table_data,
-        use_container_width=True,
-        hide_index=True
-    )
-
-# GENDER DISTRIBUTION
-
-gender_data = (
-    df.assign(
-        Gender=df["sex"].astype(str).str.strip().str.lower().map({
-            "female": "Female",
-            "male": "Male"
-        })
-    )
-    .dropna(subset=["Gender"])
-    .groupby(["Gender", "school"])
-    .size()
-    .reset_index(name="Students")
-)
-
-fig_gender = px.pie(
-    gender_data,
-    names="Gender",
-    values="Students",
-    color="Gender",
-    facet_col="school",
-    hole=0.4,
-    color_discrete_map={
-        "Female": "#18BE05",
-        "Male": "#8B5A2B"
-    },
-    title="Gender Distribution by School"
-)
-
-st.plotly_chart(fig_gender, use_container_width=True)
-
-# OVERALL CLASS DISTRIBUTION
-
-st.divider()
-st.subheader("Class Distribution")
-
-class_data = (
-    df.groupby(["class", "school"])
-    .size()
-    .reset_index(name="Students")
-)
-
-fig_class = px.bar(
-    class_data,
-    x="class",
-    y="Students",
-    color="school",
-    barmode="group",
-    text="Students",
-    title="Class Distribution by School",
-    category_orders={"class": class_order}
-)
-
-fig_class.update_traces(textposition="inside")
-
-st.plotly_chart(fig_class, use_container_width=True)
-
-# AGE GROUP DISTRIBUTION
-
-st.divider()
-st.subheader("Age Group Distribution")
-
-age_data = (
-    df.groupby(["age_group", "school"], observed=False)
-    .size()
-    .reset_index(name="Students")
-)
-
-fig_age = px.bar(
-    age_data,
-    x="age_group",
-    y="Students",
-    color="school",
-    barmode="group",
-    text="Students",
-    title="Age Group Distribution by School"
-)
-
-st.plotly_chart(fig_age, use_container_width=True)
-
-st.divider()
-
-with st.expander("View Complete Dataset"):
-    st.subheader("Complete Student Health Records")
-
-    complete_data = df.copy()
-
-    filter_col1, filter_col2, filter_col3 = st.columns(3)
-
-    with filter_col1:
-        complete_class = st.multiselect(
-            "Filter by Class",
-            sorted(df["class"].dropna().astype(str).unique()),
-            key="complete_class"
-        )
-
-    with filter_col2:
-        complete_gender = st.multiselect(
-            "Filter by Gender",
-            sorted(df["sex"].dropna().astype(str).unique()),
-            key="complete_gender"
-        )
-
-    with filter_col3:
-        complete_age = st.multiselect(
-            "Filter by Age Group",
-            sorted(df["age_group"].dropna().astype(str).unique()),
-            key="complete_age"
-        )
-
-    if complete_class:
-        complete_data = complete_data[
-            complete_data["class"].astype(str).isin(complete_class)
-        ]
-
-    if complete_gender:
-        complete_data = complete_data[
-            complete_data["sex"].astype(str).isin(complete_gender)
-        ]
-
-    if complete_age:
-        complete_data = complete_data[
-            complete_data["age_group"].astype(str).isin(complete_age)
-        ]
-
-    complete_data = complete_data.reset_index(drop=True)
-
-    complete_data["stud_id"] = range(1, len(complete_data) + 1)
-
-    st.dataframe(
-        complete_data,
-        use_container_width=True,
-        height=500,
-        hide_index=True
-    )
-st.markdown("### Go to:")
-
-col1, col2, col3, col4 = st.columns(4)
-
-with col1:
-    st.page_link("app.py", label="Overview", icon="🏠")
-
-with col2:
-    st.page_link("pages/eyesight_analysis.py", label="Eyesight Analysis", icon="👁️")
-
-with col3:
-    st.page_link("pages/other_health_indicators.py", label="Other Health Indicators", icon="🩺")
-
-with col4:
-    st.page_link("pages/AI_health_assist.py", label="AI Health Assist", icon="🤖")
+show_footer()
