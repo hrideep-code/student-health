@@ -1,119 +1,457 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
-
 from data_util import load_data
+px.defaults.template = "plotly_white"
 
-st.title("Eyesight & Colour Vision Analysis")
 
 df = load_data()
 
-st.subheader("Eyesight Distribution by School")
-
-eyesight_columns = {
-    "Right Naked Eye": "right_naked_eyesight",
-    "Right With Specs": "right_specs_eyesight",
-    "Left Naked Eye": "left_naked_eyesight",
-    "Left With Specs": "left_spects_eyesight"
-}
-
-selected_eye = st.selectbox(
-    "Select Eyesight",
-    list(eyesight_columns.keys())
-)
-
-column = eyesight_columns[selected_eye]
-
-eye_data = df[["school", column]].copy()
-
-eye_data[column] = eye_data[column].astype("string").str.strip()
-
-eye_data = eye_data[
-    eye_data[column].notna() &
-    (eye_data[column].str.lower() != "not mentioned")
+eyesight_columns = [
+    "right_naked_eyesight",
+    "right_specs_eyesight",
+    "left_naked_eyesight",
+    "left_spects_eyesight"
 ]
 
-eye_counts = (
-    eye_data.groupby(["school", column])
-    .size()
-    .reset_index(name="Records")
+missing_values = [
+    "", "not mentioned", "not available",
+    "null", "nan", "none"
+]
+
+for column in eyesight_columns:
+    if column in df.columns:
+        df[column] = df[column].astype("string").str.strip()
+
+        df.loc[
+            df[column].str.lower().isin(missing_values),
+            column
+        ] = pd.NA
+
+# EYESIGHT ANALYSIS
+
+st.divider()
+st.title("👁️ Eyesight Analysis")
+
+total_students = len(df)
+
+spec_available = (
+    df["right_specs_eyesight"].notna() |
+    df["left_spects_eyesight"].notna()
 )
 
-eye_counts["Percentage"] = (
-    eye_counts["Records"] /
-    eye_counts.groupby("school")["Records"].transform("sum")
-) * 100
-
-fig_eye = px.bar(
-    eye_counts,
-    x=column,
-    y="Percentage",
-    color="school",
-    barmode="group",
-    text=eye_counts["Percentage"].round(2),
-    labels={
-        column: "Eyesight Value",
-        "Percentage": "Percentage of Reported Records",
-        "school": "School"
-    },
-    title=f"{selected_eye} – DPS vs DBS"
+naked_available = (
+    df["right_naked_eyesight"].notna() |
+    df["left_naked_eyesight"].notna()
 )
 
-fig_eye.update_traces(texttemplate="%{text}%", textposition="outside")
-fig_eye.update_layout(yaxis_ticksuffix="%")
+spec_records = spec_available.sum()
 
-st.plotly_chart(fig_eye, width="stretch")
+no_spec_records = (
+    ~spec_available & naked_available
+).sum()
 
-st.subheader("Colour Vision Distribution by School")
+no_eyesight_records = (
+    ~spec_available & ~naked_available
+).sum()
 
-color_counts = (
-    df.groupby(["school", "color_vision"])
-    .size()
-    .reset_index(name="Students")
-)
+col1, col2, col3, col4 = st.columns(4)
 
-color_counts["Percentage"] = (
-    color_counts["Students"] /
-    color_counts.groupby("school")["Students"].transform("sum")
-) * 100
+col1.metric("Total Students", f"{total_students:,}")
+col2.metric("With Spectacles", f"{spec_records:,}")
+col3.metric("Without Spectacles", f"{no_spec_records:,}")
+col4.metric("No Eyesight Records", f"{no_eyesight_records:,}")
 
-fig_color = px.bar(
-    color_counts,
-    x="color_vision",
-    y="Percentage",
-    color="school",
-    barmode="group",
-    text=color_counts["Percentage"].round(2),
-    labels={
-        "color_vision": "Colour Vision",
-        "Percentage": "Percentage of Students",
-        "school": "School"
-    },
-    title="Colour Vision Comparison: DPS vs DBS"
-)
+tab_class, tab_gender, tab_overall = st.tabs([
+    "Class Analysis",
+    "Gender Analysis",
+    "Overall Analysis"
+])
 
-fig_color.update_traces(
-    texttemplate="%{text}%",
-    textposition="outside"
-)
+with tab_overall:
 
-fig_color.update_layout(
-    yaxis_ticksuffix="%",
-    xaxis_title="Colour Vision Category",
-    yaxis_title="Percentage of Students"
-)
+    eyesight_charts = [
+        ("right_naked_eyesight", "Right Eye — Without Spectacles"),
+        ("right_specs_eyesight", "Right Eye — With Spectacles"),
+        ("left_naked_eyesight", "Left Eye — Without Spectacles"),
+        ("left_spects_eyesight", "Left Eye — With Spectacles")
+    ]
 
-st.plotly_chart(fig_color, width="stretch")
+    for column, heading in eyesight_charts:
 
-st.write("Go to:")
+        st.subheader(heading)
 
-nav1, nav2, nav3 = st.columns(3)
+        chart_data = (
+            df.dropna(subset=[column])
+            .groupby(["school", column])
+            .size()
+            .reset_index(name="Students")
+        )
 
-with nav1:
-    st.page_link("app.py", label="Home", icon="🏠")
+        if not chart_data.empty:
+            fig = px.bar(
+                chart_data,
+                x=column,
+                y="Students",
+                color="school",
+                barmode="group",
+                text="Students",
+                title=heading,
+                labels={
+                    column: "Eyesight Value",
+                    "school": "School"
+                }
+            )
 
-with nav2:
-    st.page_link("pages/1_Overview.py", label="Overview", icon="📊")
+            fig.update_traces(textposition="outside")
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.info(f"No records available for {heading}")
 
-with nav3:
-    st.page_link("pages/3_Other_Health_Indicators.py", label="Other Health Indicators", icon="🩺")
+with tab_gender:
+
+    st.divider()
+    st.subheader("Eyesight Comparison by Gender")
+
+    gender_charts = [
+        ("right_naked_eyesight", "Right Eye Vision by Gender (Without Spectacles)"),
+        ("left_naked_eyesight", "Left Eye Vision by Gender (Without Spectacles)"),
+        ("right_specs_eyesight", "Right Eye Vision by Gender (With Spectacles)"),
+        ("left_spects_eyesight", "Left Eye Vision by Gender (With Spectacles)")
+    ]
+
+    for column, heading in gender_charts:
+
+        chart_data = (
+            df.dropna(subset=[column, "sex"])
+            .groupby(["school", column, "sex"])
+            .size()
+            .reset_index(name="Students")
+        )
+
+        if not chart_data.empty:
+            fig = px.bar(
+                chart_data,
+                x=column,
+                y="Students",
+                color="sex",
+                barmode="group",
+                text="Students",
+                facet_col="school",
+                title=heading,
+                labels={
+                    column: "Eyesight Value",
+                    "sex": "Gender"
+                }
+            )
+
+            fig.update_traces(textposition="outside")
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.info(f"No records available for {heading}")
+
+# EYESIGHT COMPARISON BY CLASS
+with tab_class:
+
+    st.write("LEFT EYE DATA BY SCHOOL")
+
+    st.write(
+        df.groupby("school")[
+            ["left_naked_eyesight", "left_spects_eyesight"]
+        ].count()
+    )
+
+    st.divider()
+    st.subheader("Eyesight Comparison by Class")
+
+    class_order = (
+        ["Playgroup", "Nursery", "LKG", "UKG", "KG"]
+        + [str(i) for i in range(1, 13)]
+        + ["BCOM", "Unclassified", "Not Available"]
+    )
+
+    # PREPARE CLASS DATA
+    class_naked = df.melt(
+        id_vars=["school", "class"],
+        value_vars=[
+            "right_naked_eyesight",
+            "left_naked_eyesight"
+        ],
+        var_name="Eye",
+        value_name="Eyesight Value"
+    )
+
+    class_naked["Eye"] = class_naked["Eye"].map({
+        "right_naked_eyesight": "Right Eye",
+        "left_naked_eyesight": "Left Eye"
+    })
+
+    class_naked["Eyesight Value"] = (
+        class_naked["Eyesight Value"]
+        .astype("string")
+        .str.strip()
+        .str.replace(r"\s+", "", regex=True)
+    )
+
+    class_naked["class"] = (
+        class_naked["class"]
+        .astype("string")
+        .str.strip()
+        .str.replace(r"\.0$", "", regex=True)
+    )
+
+    class_naked["class"] = class_naked["class"].replace({
+        "nan": "Not Available",
+        "": "Not Available"
+    })
+
+    # REMOVE MISSING EYESIGHT VALUES
+    class_naked = class_naked.dropna(
+        subset=["Eyesight Value"]
+    )
+
+    # IDENTIFY 6/6 VISION
+    is_normal = class_naked["Eyesight Value"].str.contains(
+        r"6/6", regex=True, na=False
+    )
+
+    # 6/6 COUNTS
+    normal_counts = (
+        class_naked[is_normal]
+        .groupby(["class", "school", "Eye"], observed=True)
+        .size()
+        .reset_index(name="Students")
+    )
+
+    normal_table = normal_counts.pivot_table(
+        index=["class", "school"],
+        columns="Eye",
+        values="Students",
+        fill_value=0,
+        aggfunc="sum"
+    )
+
+    normal_table = normal_table.reindex(
+        columns=["Right Eye", "Left Eye"],
+        fill_value=0
+    ).astype(int)
+
+    # SORT CLASSES
+    normal_table = normal_table.reset_index()
+
+    normal_table["class"] = pd.Categorical(
+        normal_table["class"],
+        categories=class_order,
+        ordered=True
+    )
+
+    normal_table = (
+        normal_table
+        .sort_values(["class", "school"])
+        .set_index(["class", "school"])
+    )
+
+    st.markdown("**Students with 6/6 Vision (Without Spectacles)**")
+    st.dataframe(normal_table, use_container_width=True)
+
+    # GRAPH DATA: EXCLUDE 6/6
+    class_naked_graph = class_naked[~is_normal]
+
+    class_naked_graph = (
+        class_naked_graph.groupby(
+            ["school", "class", "Eyesight Value", "Eye"],
+            observed=True
+        )
+        .size()
+        .reset_index(name="Students")
+    )
+
+    class_naked_graph["class"] = pd.Categorical(
+        class_naked_graph["class"],
+        categories=class_order,
+        ordered=True
+    )
+
+    fig_class_naked = px.bar(
+        class_naked_graph,
+        x="class",
+        y="Students",
+        color="Eyesight Value",
+        facet_col="Eye",
+        facet_row="school",
+        barmode="group",
+        category_orders={
+            "class": class_order,
+            "Eye": ["Right Eye", "Left Eye"],
+            "school": ["DPS", "DBS"]
+        },
+        title="Class-wise Eyesight (Without Spectacles)"
+    )
+
+    fig_class_naked.update_layout(height=750)
+
+    st.plotly_chart(fig_class_naked, use_container_width=True)
+
+    
+# CLASS-WISE EYESIGHT WITH SPECTACLES
+
+    st.divider()
+    st.subheader("Eyesight Comparison by Class (With Spectacles)")
+
+    class_specs = df.melt(
+        id_vars=["school", "class"],
+        value_vars=[
+            "right_specs_eyesight",
+            "left_spects_eyesight"
+        ],
+        var_name="Eye",
+        value_name="Eyesight Value"
+    )
+
+    class_specs["Eye"] = class_specs["Eye"].map({
+        "right_specs_eyesight": "Right Eye",
+        "left_spects_eyesight": "Left Eye"
+    })
+
+    class_specs["Eyesight Value"] = (
+        class_specs["Eyesight Value"]
+        .astype("string")
+        .str.strip()
+        .str.replace(r"\s+", "", regex=True)
+    )
+
+    class_specs["class"] = (
+        class_specs["class"]
+        .astype("string")
+        .str.strip()
+        .str.replace(r"\.0$", "", regex=True)
+    )
+
+    class_specs["class"] = class_specs["class"].replace({
+        "nan": "Not Available",
+        "": "Not Available"
+    })
+
+    class_specs = class_specs.dropna(
+        subset=["Eyesight Value"]
+    )
+
+    # IDENTIFY 6/6 AND 6/9 VISION
+    is_6_6 = class_specs["Eyesight Value"].str.contains(
+        r"6/6", regex=True, na=False
+    )
+
+    is_6_9 = class_specs["Eyesight Value"].str.contains(
+        r"6/9", regex=True, na=False
+    )
+
+    # CREATE VISION TABLES
+    def make_vision_table(data):
+
+        counts = (
+            data.groupby(
+                ["class", "school", "Eye"],
+                observed=True
+            )
+            .size()
+            .reset_index(name="Students")
+        )
+
+        table = counts.pivot_table(
+            index=["class", "school"],
+            columns="Eye",
+            values="Students",
+            fill_value=0,
+            aggfunc="sum"
+        )
+
+        table = table.reindex(
+            columns=["Right Eye", "Left Eye"],
+            fill_value=0
+        ).astype(int)
+
+        table = table.reset_index()
+
+        table["class"] = pd.Categorical(
+            table["class"],
+            categories=class_order,
+            ordered=True
+        )
+
+        return (
+            table
+            .sort_values(["class", "school"])
+            .set_index(["class", "school"])
+        )
+
+    normal_table_specs = make_vision_table(
+        class_specs[is_6_6]
+    )
+
+    vision_6_9_table_specs = make_vision_table(
+        class_specs[is_6_9]
+    )
+
+    # DISPLAY TABLES
+    st.markdown("**Students with 6/6 Vision (With Spectacles)**")
+    st.dataframe(normal_table_specs, use_container_width=True)
+
+    st.markdown("**Students with 6/9 Vision (With Spectacles)**")
+    st.dataframe(vision_6_9_table_specs, use_container_width=True)
+
+    # GRAPH: EXCLUDE 6/6 AND 6/9
+    class_specs_graph = class_specs[~(is_6_6 | is_6_9)]
+
+    class_specs_graph = (
+        class_specs_graph.groupby(
+            ["school", "class", "Eyesight Value", "Eye"],
+            observed=True
+        )
+        .size()
+        .reset_index(name="Students")
+    )
+
+    class_specs_graph["class"] = pd.Categorical(
+        class_specs_graph["class"],
+        categories=class_order,
+        ordered=True
+    )
+
+    fig_class_specs = px.bar(
+        class_specs_graph,
+        x="class",
+        y="Students",
+        color="Eyesight Value",
+        facet_col="Eye",
+        facet_row="school",
+        barmode="group",
+        category_orders={
+            "class": class_order,
+            "Eye": ["Right Eye", "Left Eye"],
+            "school": ["DPS", "DBS"]
+        },
+        title="Class-wise Eyesight (With Spectacles)"
+    )
+
+    fig_class_specs.update_layout(height=750)
+
+    st.plotly_chart(fig_class_specs, use_container_width=True)
+
+
+# NAVIGATION
+
+st.markdown("### Go to:")
+
+col1, col2, col3, col4 = st.columns(4)
+
+with col1:
+    st.page_link("app.py", label="Overview", icon="🏠")
+
+with col2:
+    st.page_link("pages/eyesight_analysis.py", label="Eyesight Analysis", icon="👁️")
+
+with col3:
+    st.page_link("pages/other_health_indicators.py", label="Other Health Indicators", icon="🩺")
+
+with col4:
+    st.page_link("pages/AI_health_assist.py", label="AI Health Assist", icon="🤖")

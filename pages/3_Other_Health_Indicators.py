@@ -1,196 +1,214 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
-
 from data_util import load_data
-
-st.title("Other Health Indicators")
+px.defaults.template = "plotly_white"
 
 df = load_data()
 
-# Prepare summary counts
-blood_recorded = df["blood_group"].notna() & (
-    df["blood_group"].astype(str).str.strip().str.lower()
-    .ne("not mentioned")
-) & (
-    df["blood_group"].astype(str).str.strip().str.lower()
-    .ne("na")
+st.divider()
+st.subheader("Height & Weight Analysis")
+
+st.title("🩺 Other Health Indicators")
+st.caption("Analysis of student health parameters")
+
+height = pd.to_numeric(df["height"], errors="coerce").dropna()
+weight = pd.to_numeric(df["weight"], errors="coerce").dropna()
+
+col1, col2, col3, col4 = st.columns(4)
+
+col1.metric("Height Records", f"{len(height):,}")
+col2.metric("Average Height", f"{height.mean():.1f} cm")
+col3.metric("Weight Records", f"{len(weight):,}")
+col4.metric("Average Weight", f"{weight.mean():.1f} kg")
+
+chart1, chart2 = st.columns(2)
+
+with chart1:
+    fig_height = px.histogram(
+        x=height,
+        nbins=20,
+        title="Height Distribution",
+        labels={"x": "Height (cm)", "y": "Students"}
+    )
+    st.plotly_chart(fig_height, use_container_width=True)
+
+with chart2:
+    fig_weight = px.histogram(
+        x=weight,
+        nbins=20,
+        title="Weight Distribution",
+        labels={"x": "Weight (kg)", "y": "Students"}
+    )
+    st.plotly_chart(fig_weight, use_container_width=True)
+
+st.divider()
+st.subheader("Blood Group Distribution")
+
+blood_data = (
+    df["blood_group_id"]
+    .dropna()
+    .astype(str)
+    .str.strip()
+    .replace("", pd.NA)
+    .dropna()
+    .value_counts()
+    .reset_index()
 )
 
-height_recorded = pd.to_numeric(
-    df["height"], errors="coerce"
-).notna()
+blood_data.columns = ["Blood Group", "Students"]
 
-weight_recorded = pd.to_numeric(
-    df["weight"], errors="coerce"
-).notna()
-
-col1, col2, col3 = st.columns(3)
-
-with col1:
-    st.metric("Blood Group Records", f"{blood_recorded.sum():,}")
-
-with col2:
-    st.metric("Height Records", f"{height_recorded.sum():,}")
-
-with col3:
-    st.metric("Weight Records", f"{weight_recorded.sum():,}")
-
-st.success("Datasets loaded successfully!")
-st.subheader("Blood Group Distribution by School")
-
-blood_counts = (
-    df.groupby(["school", "blood_group"])
-    .size()
-    .reset_index(name="Students")
+fig_blood = px.pie(
+    blood_data,
+    names="Blood Group",
+    values="Students",
+    hole=0.4,
+    title="Student Distribution by Blood Group"
 )
 
-fig_blood = px.bar(
-    blood_counts,
-    x="blood_group",
-    y="Students",
-    color="school",
-    barmode="group",
-    text="Students",
-    title="Blood Group Distribution"
-)
+st.plotly_chart(fig_blood, use_container_width=True)
 
-st.plotly_chart(fig_blood, width="stretch")
+st.divider()
+st.subheader("Student Hygiene Distribution")
 
-st.subheader("Body Mass Index data by School")
-
-# Clean weight status values
-df["bmi_catagory"] = (
-    df["bmi_catagory"]
-    .astype("string")
+hygiene_data = (
+    df["hygiene"]
+    .fillna("Not Recorded")
+    .astype(str)
     .str.strip()
     .str.title()
+    .replace("", "Not Recorded")
+    .value_counts()
+    .reset_index()
 )
 
-# Exclude unavailable values
-bmi_df = df[
-    ~df["bmi_catagory"].isin(["Na", "Not Available", "Not Mentioned"])
-    & df["bmi_catagory"].notna()
-]
-
-weight_counts = (
-    bmi_df.groupby(["school", "bmi_catagory"])
-    .size()
-    .reset_index(name="Students")
+hygiene_data.columns = ["Hygiene Status", "Students"]
+hygiene_data = hygiene_data.sort_values(
+    by="Hygiene Status",
+    key=lambda x: x.eq("Not Recorded")
 )
 
-fig_weight = px.bar(
-    weight_counts,
-    x="school",
+fig_hygiene = px.bar(
+    hygiene_data,
+    x="Hygiene Status",
     y="Students",
-    color="bmi_catagory",
-    barmode="group",
     text="Students",
-    title="Body Mass Index data",
-    color_discrete_map={
-        "Healthy": "#006C34",
-        "Overweight": "#E9C916",
-        "Underweight": "#C92727"
-    }
+    title="Student Distribution by Hygiene Status"
 )
 
-st.plotly_chart(fig_weight, width="stretch")
+st.plotly_chart(fig_hygiene, use_container_width=True)
 
-st.subheader("Height Distribution by Gender")
+st.divider()
+st.subheader("Colour Vision Distribution")
 
-height_df = df.copy()
-height_df["height"] = pd.to_numeric(height_df["height"], errors="coerce")
-
-height_gender = (
-    height_df.groupby(["sex", "school"])["height"]
-    .count()
-    .reset_index(name="Students")
+colour_data = (
+    df["color_vision"]
+    .fillna("Not Recorded")
+    .astype(str)
+    .str.strip()
+    .replace("", "Not Recorded")
+    .value_counts()
+    .reset_index()
 )
 
-fig_height_gender = px.bar(
-    height_gender,
-    x="sex",
+colour_data.columns = ["Colour Vision", "Students"]
+colour_data = colour_data.sort_values(
+    by="Colour Vision",
+    key=lambda x: x.eq("Not Recorded")
+)
+
+fig_colour = px.bar(
+    colour_data,
+    x="Colour Vision",
     y="Students",
-    color="school",
-    barmode="group",
     text="Students",
-    title="Height Records by Gender and School"
+    title="Student Distribution by Colour Vision"
 )
 
-st.plotly_chart(fig_height_gender, width="stretch")
+st.plotly_chart(fig_colour, use_container_width=True)
 
-st.subheader("Weight Distribution by Gender")
+col1, col2 = st.columns(2)
 
-weight_df = df.copy()
-weight_df["weight"] = pd.to_numeric(weight_df["weight"], errors="coerce")
+with col1:
+    st.subheader("Family Doctor Availability")
 
-weight_gender = (
-    weight_df.groupby(["sex", "school"])["weight"]
-    .count()
-    .reset_index(name="Students")
-)
+    doctor_data = (
+        df["family_doc_status"]
+        .fillna("Not Recorded")
+        .astype(str)
+        .str.strip()
+        .replace("", "Not Recorded")
+    )
 
-fig_weight_gender = px.bar(
-    weight_gender,
-    x="sex",
-    y="Students",
-    color="school",
-    barmode="group",
-    text="Students",
-    title="Weight Records by Gender and School"
-)
+    doctor_summary = pd.Series({
+        "Family Doctor Recorded": (doctor_data != "Not Recorded").sum(),
+        "No Family Doctor Recorded": (doctor_data == "Not Recorded").sum()
+    }).reset_index()
 
-st.plotly_chart(fig_weight_gender, width="stretch")
+    doctor_summary.columns = ["Status", "Students"]
 
-st.subheader("Height Records by Class")
+    fig_doctor = px.pie(
+        doctor_summary,
+        names="Status",
+        values="Students",
+        hole=0.4,
+        title="Students with Family Doctor Information"
+    )
 
-height_class = (
-    height_df.groupby(["class", "school"])["height"]
-    .count()
-    .reset_index(name="Students")
-)
+    fig_doctor.update_traces(
+        textinfo="none",
+        texttemplate="%{label} (%{value})",
+        insidetextorientation="horizontal"
+    )
 
-fig_height_class = px.bar(
-    height_class,
-    x="class",
-    y="Students",
-    color="school",
-    barmode="group",
-    text="Students",
-    title="Height Records Across Classes"
-)
+    st.plotly_chart(fig_doctor, use_container_width=True)
 
-st.plotly_chart(fig_height_class, width="stretch")
+with col2:
+    st.subheader("Medical History Availability")
 
-st.subheader("Weight Records by Class")
+    history_data = (
+        df["history"]
+        .fillna("Not Recorded")
+        .astype(str)
+        .str.strip()
+        .replace("", "Not Recorded")
+    )
 
-weight_class = (
-    weight_df.groupby(["class", "school"])["weight"]
-    .count()
-    .reset_index(name="Students")
-)
+    history_summary = pd.Series({
+        "Medical History Recorded": (history_data != "Not Recorded").sum(),
+        "No Medical History Recorded": (history_data == "Not Recorded").sum()
+    }).reset_index()
 
-fig_weight_class = px.bar(
-    weight_class,
-    x="class",
-    y="Students",
-    color="school",
-    barmode="group",
-    text="Students",
-    title="Weight Records Across Classes"
-)
+    history_summary.columns = ["Status", "Students"]
 
-st.plotly_chart(fig_weight_class, width="stretch")
+    fig_history = px.pie(
+        history_summary,
+        names="Status",
+        values="Students",
+        hole=0.4,
+        title="Medical History Information"
+    )
 
-st.write("Go to:")
+    fig_history.update_traces(
+        textinfo="none",
+        texttemplate="%{label} (%{value})",
+        insidetextorientation="horizontal"
+    )
 
-nav1, nav2, nav3 = st.columns(3)
+    st.plotly_chart(fig_history, use_container_width=True)
 
-with nav1:
-    st.page_link("app.py", label="Home", icon="🏠")
+st.markdown("### Go to:")
 
-with nav2:
-    st.page_link("pages/1_Overview.py", label="Overview", icon="📊")
+col1, col2, col3, col4 = st.columns(4)
 
-with nav3:
-    st.page_link("pages/2_Eyesight_Analysis.py", label="Eyesight Analysis", icon="👁️")
+with col1:
+    st.page_link("app.py", label="Overview", icon="🏠")
+
+with col2:
+    st.page_link("pages/eyesight_analysis.py", label="Eyesight Analysis", icon="👁️")
+
+with col3:
+    st.page_link("pages/other_health_indicators.py", label="Other Health Indicators", icon="🩺")
+
+with col4:
+    st.page_link("pages/AI_health_assist.py", label="AI Health Assist", icon="🤖")
