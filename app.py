@@ -1,5 +1,3 @@
-from turtle import color
-
 import streamlit as st
 from components.dashboard_cards import show_dashboard_card
 from auth import require_auth
