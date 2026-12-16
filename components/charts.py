@@ -6,7 +6,7 @@ def style_chart(fig, height=380):
         paper_bgcolor="white",
         plot_bgcolor="white",
         font=dict(
-            family="Arial",
+            family="Inter, Segoe UI, sans-serif",
             color="#334155",
             size=12
         ),
@@ -17,6 +17,11 @@ def style_chart(fig, height=380):
             y=1.02,
             xanchor="right",
             x=1
+        ),
+        hoverlabel=dict(
+            bgcolor="white",
+            bordercolor="#CBD5E1",
+            font=dict(family="Inter, Segoe UI, sans-serif", color="#334155", size=12)
         )
     )
 

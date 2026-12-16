@@ -1,8 +1,11 @@
 import streamlit as st
 
+
 def show_dashboard_card(title, description, button_label, page):
 
-    with st.container(border=True):
+    card_key = button_label.lower().replace(" ", "_")
+
+    with st.container(border=True, key=f"dashboard_card_{card_key}"):
 
         st.subheader(title)
 
@@ -10,9 +13,8 @@ def show_dashboard_card(title, description, button_label, page):
 
         st.write("")
 
-        if st.button(
-            button_label,
-            use_container_width=True,
-            key=button_label
-        ):
-            st.switch_page(page)
+        st.page_link(
+            page,
+            label=button_label,
+            use_container_width=True
+        )
