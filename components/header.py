@@ -7,7 +7,7 @@ def show_header(title, subtitle):
     logo_path = (
         Path(__file__).resolve().parent.parent
         / "assets"
-        / "smartvitals_icon.png"
+        / "smartvitals_icon.PNG"
     )
 
     logo_base64 = base64.b64encode(
