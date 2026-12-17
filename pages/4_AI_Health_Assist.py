@@ -37,6 +37,14 @@ st.info(
     "Use this assistant for school-level trends and general wellness questions. "
     "Do not enter names or personal medical details."
 )
+st.markdown("### 🌐 Choose your language")
+
+response_language = st.radio(
+    "AI response language",
+    ["English", "অসমীয়া"],
+    horizontal=True,
+    key="response_language"
+)
 
 def build_health_summary(data):
     summary = [f"Total student records: {len(data):,}"]
@@ -58,6 +66,18 @@ def build_health_summary(data):
         "record counts. Never calculate totals by adding overlapping "
         "class-wise, gender-wise, age-wise or other category distributions."
     )
+        # YEAR-WISE SCHOOL CHECKUP COUNTS
+    if "check_year" in data.columns:
+        year_counts = (
+            data.dropna(subset=["check_year"])
+            .groupby(["school", "check_year"])
+            .size()
+            .reset_index(name="students")
+            .sort_values(["school", "check_year"])
+        )
+
+        summary.append("\nYEAR-WISE SCHOOL CHECKUP COUNTS:")
+        summary.append(year_counts.to_string(index=False))
 
     categorical_columns = [
         "sex",
@@ -185,7 +205,31 @@ if user_prompt:
         - Never derive total student counts by summing class-wise, gender-wise,
         age-wise or other overlapping distributions.
         """
+        if response_language == "অসমীয়া":
+            instructions += """
 
+            LANGUAGE REQUIREMENTS:
+            - Respond entirely in natural Assamese (অসমীয়া).
+            - Write every Assamese response entirely in Assamese script (অসমীয়া লিপি).
+            - NEVER use Romanized Assamese or Assamese written in English letters.
+            - Do not mix Assamese sentences with Romanized Assamese.
+            - Use standard Assamese vocabulary and natural Assamese grammar.
+            - Keep unavoidable technical and medical terms in English only when necessary, preferably in parentheses after their Assamese equivalents.
+            - Translate headings, explanations, examples and numbered points into Assamese script too.
+            - Explain medical and technical terminology clearly.
+            - Retain standard English medical terms where an Assamese translation may be unclear.
+            - You may include important English medical terms in parentheses.
+            - Maintain a polite, professional tone suitable for doctors.
+            - Keep all dataset statistics accurate.
+            """
+        else:
+            instructions += """
+
+            LANGUAGE REQUIREMENTS:
+            - Respond in clear, professional English.
+            - Maintain a polite tone suitable for doctors.
+            - Keep all dataset statistics accurate.
+            """
         history = "\n".join(
             f"{message['role']}: {message['content']}"
             for message in st.session_state.messages[-8:]

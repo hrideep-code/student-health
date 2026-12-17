@@ -1,10 +1,8 @@
-
 import streamlit as st
 import pandas as pd
 import plotly.express as px
 from auth import require_auth
 from components.loading import load_with_spinner
-from openpyxl import load_workbook
 
 require_auth()
 
@@ -571,7 +569,7 @@ with st.expander("View and filter student records", expanded=False):
             "You can also add or delete rows."
         )
 
-        editor_df = filtered_df.copy()
+        editor_df = filtered_df.copy().reset_index(drop=True)
 
         editor_df["height"] = pd.to_numeric(
             editor_df["height"], errors="coerce"
@@ -584,20 +582,21 @@ with st.expander("View and filter student records", expanded=False):
         editor_df["class"] = editor_df["class"].astype("string")
         editor_df["age"] = editor_df["age"].astype("string")
 
-        edited_df = st.data_editor(
+        for column_name in editor_df.columns:
+            if isinstance(editor_df[column_name].dtype, pd.StringDtype):
+                editor_df[column_name] = editor_df[column_name].astype(
+                    "string[python]"
+                )
+
+        st.data_editor(
             editor_df,
-            width="stretch",
+            use_container_width=True,
             height=520,
             hide_index=True,
-            num_rows="dynamic",
-            disabled=["_source_file", "_source_row", "school"],
-            column_config={
-                "_source_file": None,
-                "_source_row": None
-            },
             key="student_records_editor"
         )
 
+        
         if st.button(
             "💾 Save Changes to Excel",
             type="primary",
@@ -609,47 +608,76 @@ with st.expander("View and filter student records", expanded=False):
                     "student_records_editor", {}
                 ).get("edited_rows", {})
 
+                (
+                    updated_count,
+                    saved_files,
+                    skipped_columns,
+                    skipped_rows
+                ) = save_edited_data(editor_df, edited_rows)
+
                 if not edited_rows:
                     st.warning(
-                        "No edits detected. Change a cell in the table, "
-                        "then click Save Changes to Excel."
+                        "No changes detected. Edit a cell before saving."
                     )
 
-                else:
-                    updated_count, saved_files = save_edited_data(
-                        edited_df,
-                        edited_rows
+                elif updated_count:
+                    st.success(
+                        f"{updated_count} cell(s) updated successfully!"
                     )
 
-                    if updated_count:
-                        st.success(
-                            f"{updated_count} cell(s) updated successfully!"
-                        )
-                        st.info(
-                            "Updated files: "
-                            + ", ".join(sorted(saved_files))
-                        )
+                    st.info(
+                        "Updated files: "
+                        + ", ".join(sorted(saved_files))
+                    )
 
-                    else:
+                    if skipped_columns:
                         st.warning(
-                            "Edits were detected, but no matching Excel "
-                            "cells were updated. Check the column mappings "
-                            "and source-row tracking in data_util.py."
+                            "These fields are not stored in the matching "
+                            "Excel file: "
+                            + ", ".join(sorted(skipped_columns))
                         )
+
+                    if skipped_rows:
+                        st.warning(
+                            f"{skipped_rows} row(s) could not be matched "
+                            "to an existing Excel row and were not saved."
+                        )
+
+                    st.rerun()
+
+                elif skipped_columns:
+                    st.warning(
+                        "These edited fields have no matching column in "
+                        "the original Excel file: "
+                        + ", ".join(sorted(skipped_columns))
+                    )
+
+                elif skipped_rows:
+                    st.warning(
+                        f"{skipped_rows} row(s) could not be matched "
+                        "to an existing Excel row and were not saved."
+                    )
+                else:
+                    st.warning(
+                        "No edited cells matched writable columns in the "
+                        "original Excel files."
+                    )
 
             except Exception as e:
                 st.error(f"Error saving changes: {e}")
 
-st.divider()
-
 # NAVIGATION CARDS
 
-nav_left, nav1, nav2, nav3, nav4, nav_right = st.columns([1, 2, 2, 2, 2, 1])
+st.divider()
+
+nav_left, nav1, nav2, nav3, nav4, nav_right = st.columns(
+    [1, 2, 2, 2, 2, 1]
+)
 
 with nav1:
     st.page_link(
         "app.py",
-        label="Home",
+        label="Back to Home",
         icon=":material/home:",
         use_container_width=True
     )
@@ -665,12 +693,13 @@ with nav2:
 with nav3:
     st.page_link(
         "pages/3_Other_Health_Indicators.py",
-        label="Health Indicators",
-        icon=":material/medical_services:",
+        label="Other Health Indicators",
+        icon=":material/health_and_safety:",
         use_container_width=True
     )
 
 with nav4:
+
     st.page_link(
         "pages/4_AI_Health_Assist.py",
         label="AI Health Assist",

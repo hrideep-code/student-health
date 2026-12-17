@@ -1,9 +1,7 @@
-
 import pandas as pd
 import streamlit as st
 from pathlib import Path
 from openpyxl import load_workbook
-
 
 # DATA FOLDER
 DATA_FOLDER = Path(__file__).resolve().parent / "data"
@@ -16,7 +14,6 @@ COLUMN_MAPPINGS = {
     # }
 }
 
-
 # COMMON EYESIGHT ID COLUMNS
 id_columns = [
     "right_naked_eyesight_id",
@@ -24,7 +21,6 @@ id_columns = [
     "left_naked_eyesight_id",
     "left_spects_eyesight_id"
 ]
-
 
 # SCHOOL-SPECIFIC OPTIONAL COLUMNS
 optional_columns = [
@@ -34,7 +30,6 @@ optional_columns = [
     "bmi",
     "bmi_catagory"
 ]
-
 
 def get_school_name(file_path):
 
@@ -47,6 +42,7 @@ def get_school_name(file_path):
 
 
 @st.cache_data(show_spinner=False)
+
 def load_data():
 
     datasets = []
@@ -68,16 +64,21 @@ def load_data():
 
         df = pd.read_excel(file_path)
 
+        # CLEAN COLUMN NAMES
+        df.columns = df.columns.astype(str).str.strip()
+
         # STANDARDISE COLUMN NAMES
         df = df.rename(
             columns=COLUMN_MAPPINGS.get(school_name, {})
         )
 
+        df.columns = df.columns.astype(str).str.strip()
+
         # TRACK ORIGINAL EXCEL FILE AND ROW
         df["_source_file"] = file_path.name
         df["_source_row"] = range(2, len(df) + 2)
 
-        # STANDARDISE CHECK-UP DATES
+        # STANDARDISE CHECK-UP DATE
         if "checkup_date" in df.columns:
 
             df["checkup_date"] = pd.to_datetime(
@@ -88,9 +89,29 @@ def load_data():
                 errors="coerce"
             )
 
-            df["check_year"] = (
-                df["checkup_date"].dt.year.astype("Int64")
+        # STANDARDISE CHECK YEAR
+        if "check_year" in df.columns:
+
+            existing_year = pd.to_numeric(
+                df["check_year"],
+                errors="coerce"
             )
+
+        else:
+            existing_year = pd.Series(
+                pd.NA,
+                index=df.index,
+                dtype="Int64"
+            )
+
+        # RECOVER MISSING YEARS FROM CHECK-UP DATE
+        if "checkup_date" in df.columns:
+
+            date_year = df["checkup_date"].dt.year
+
+            existing_year = existing_year.fillna(date_year)
+
+        df["check_year"] = existing_year.astype("Int64")
 
         # ENSURE OPTIONAL COLUMNS EXIST
         for col in optional_columns:
@@ -126,8 +147,10 @@ def load_data():
 
     return combined_df
 
-
 def convert_to_excel_value(value):
+
+    if hasattr(value, "as_py"):
+        value = value.as_py()
 
     if pd.isna(value):
         return None
@@ -141,44 +164,52 @@ def convert_to_excel_value(value):
     return value
 
 
-def save_edited_data(edited_df, edited_rows):
+def save_edited_data(original_df, edited_rows):
 
     updated_count = 0
     saved_files = set()
+    modified_files = set()
+    skipped_columns = set()
+    skipped_rows = 0
     workbooks = {}
 
     internal_columns = {
         "_source_file",
         "_source_row",
-        "school",
-        "check_year"
+        "school"
     }
 
     try:
 
-        # PROCESS ONLY ROWS EDITED IN STREAMLIT
+        # Editor row keys are display positions; editor_df is reset to match.
         for row_position, changes in edited_rows.items():
 
-            row_position = int(row_position)
-
-            if not isinstance(changes, dict):
+            try:
+                row_position = int(row_position)
+            except (TypeError, ValueError):
+                skipped_rows += 1
                 continue
 
-            if row_position < 0 or row_position >= len(edited_df):
+            if not isinstance(changes, dict) or not changes:
                 continue
 
-            # GET ORIGINAL FILE AND EXCEL ROW
-            row = edited_df.iloc[row_position]
+            if row_position < 0 or row_position >= len(original_df):
+                skipped_rows += 1
+                continue
 
+            row = original_df.iloc[row_position]
             source_file = row["_source_file"]
-            source_row = int(row["_source_row"])
+            source_row = row["_source_row"]
 
-            if pd.isna(source_file) or pd.isna(row["_source_row"]):
-                continue
+            if pd.isna(source_file) or pd.isna(source_row):
+                raise ValueError(
+                    f"Missing Excel source tracking for edited row "
+                    f"{row_position + 1}."
+                )
 
             source_file = str(source_file)
+            source_row = int(source_row)
 
-            # PREVENT INVALID FILE PATHS
             if Path(source_file).name != source_file:
                 raise ValueError(
                     f"Invalid source filename: {source_file}"
@@ -196,7 +227,7 @@ def save_edited_data(edited_df, edited_rows):
                 worksheet = workbook.active
 
                 headers = {
-                    str(cell.value): cell.column
+                    str(cell.value).strip(): cell.column
                     for cell in worksheet[1]
                     if cell.value is not None
                 }
@@ -223,42 +254,53 @@ def save_edited_data(edited_df, edited_rows):
             headers = workbook_data["headers"]
             reverse_mapping = workbook_data["mapping"]
 
-            # WRITE ONLY THE ACTUAL CHANGED VALUES
+            # WRITE CHANGED CELLS
             for column, new_value in changes.items():
 
                 if column in internal_columns:
+                    skipped_columns.add(column)
                     continue
 
-                if column not in edited_df.columns:
+                if column not in original_df.columns:
+                    skipped_columns.add(column)
                     continue
 
                 excel_column = reverse_mapping.get(
                     column, column
                 )
 
-                # Skip derived or optional columns
-                # that do not exist in the source workbook.
                 if excel_column not in headers:
+                    skipped_columns.add(column)
                     continue
 
                 value = convert_to_excel_value(new_value)
+                if (
+                    value is not None
+                    and isinstance(original_df[column].dtype, pd.StringDtype)
+                ):
+                    value = str(value)
 
-                worksheet.cell(
+                cell = worksheet.cell(
                     row=source_row,
                     column=headers[excel_column]
-                ).value = value
+                )
+                cell.value = value
+                if column == "check_year":
+                    cell.number_format = "0"
 
                 updated_count += 1
+                modified_files.add(source_file)
 
-        # SAVE ONLY WORKBOOKS THAT RECEIVED EDITS
+        # SAVE MODIFIED WORKBOOKS ONLY
         for source_file, data in workbooks.items():
 
             workbook = data["workbook"]
 
-            workbook.save(DATA_FOLDER / source_file)
-            workbook.close()
+            if source_file in modified_files:
+                workbook.save(DATA_FOLDER / source_file)
+                saved_files.add(source_file)
 
-            saved_files.add(source_file)
+            workbook.close()
 
     except Exception:
 
@@ -271,8 +313,8 @@ def save_edited_data(edited_df, edited_rows):
 
         raise
 
-    # CLEAR CACHED DATA AFTER SUCCESSFUL SAVING
+    # CLEAR CACHED DATA
     if updated_count > 0:
         load_data.clear()
 
-    return updated_count, saved_files
+    return updated_count, saved_files, skipped_columns, skipped_rows
