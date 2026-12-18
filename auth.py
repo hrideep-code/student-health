@@ -54,7 +54,7 @@ def require_auth():
         from styles.theme import apply_theme
         apply_theme()
 
-        logo_path = ASSETS_DIR / "smartvitals_icon.PNG"
+        logo_path = ASSETS_DIR / "smartvitals_icon.png"
         watermark_path = ASSETS_DIR / "watermark.jpg"
 
         logo_html = ""
@@ -322,10 +322,9 @@ def require_auth():
                         st.session_state.user = response.user
                         st.rerun()
 
-                    except Exception:
+                    except Exception as e:
                         st.error(
-                            "Login failed. Please check your email "
-                            "and password."
+                            f"Login failed: {type(e).__name__}: {str(e)}"
                         )
 
             st.html("""
