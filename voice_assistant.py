@@ -1,38 +1,41 @@
-from speech_service import transcribe_audio, text_to_speech
+from speech_service import transcribe_audio
+from bodhan_service import bodhan_text_to_speech
 
 def process_voice_question(
     audio_file,
     gemini_callback,
     response_language_code="en-IN"
 ):
-    """
-    Process a voice question through:
-    Speech-to-Text → Gemini → Text-to-Speech
-    """
-
-    # 1. Convert audio into text
+    # 1. Speech-to-Text
     transcription = transcribe_audio(audio_file)
 
     user_text = transcription["transcript"]
     detected_language = transcription["language_code"]
 
     if not user_text or not user_text.strip():
-        raise ValueError("No speech was detected in the recording.")
+        raise ValueError("No speech was detected.")
 
-    # 2. Generate the health assistant response using Gemini
+    # 2. Gemini response
     response_text = gemini_callback(user_text)
 
-    if not response_text:
+    if not response_text or not response_text.strip():
         raise ValueError("Gemini returned an empty response.")
 
-    # 3. Generate spoken response
-    audio_response = None
+    # 3. Bodhan Text-to-Speech
+    language_map = {
+        "en-IN": "en",
+        "as-IN": "as"
+    }
 
-    if response_language_code == "en-IN":
-        audio_response = text_to_speech(
-            response_text,
-            language_code="en-IN"
-        )
+    language_code = language_map.get(response_language_code)
+
+    if not language_code:
+        raise ValueError("Unsupported response language.")
+
+    audio_response = bodhan_text_to_speech(
+        response_text,
+        language_code=language_code
+    )
 
     return {
         "user_text": user_text,

@@ -1,6 +1,7 @@
 
 import streamlit as st
 import base64
+import re
 from pathlib import Path
 from supabase import create_client
 
@@ -54,7 +55,7 @@ def require_auth():
         from styles.theme import apply_theme
         apply_theme()
 
-        logo_path = ASSETS_DIR / "smartvitals_icon.PNG"
+        logo_path = ASSETS_DIR / "smartvitals_icon.png"
         watermark_path = ASSETS_DIR / "watermark.jpg"
 
         logo_html = ""
@@ -76,7 +77,7 @@ def require_auth():
 
             watermark_html = f"""
                 <img class="health-watermark"
-                src="data:image/png;base64,{watermark_base64}">
+                src="data:image/jpeg;base64,{watermark_base64}">
             """
 
         st.markdown("""
@@ -98,7 +99,6 @@ def require_auth():
             min-height: 570px;
         }
 
-        /* ONLY THE BRANDING IS IN A CARD */
         .brand-copy-card {
             background: rgba(255,255,255,0.78);
             border: 1px solid rgba(255,255,255,0.9);
@@ -136,7 +136,7 @@ def require_auth():
             margin-top: 11px;
         }
 
-        /* SIMPLE ILLUSTRATION - NO LAYERS */
+        /* ILLUSTRATION */
         .illustration-area {
             width: 100%;
             margin-top: 15px;
@@ -156,7 +156,7 @@ def require_auth():
             mix-blend-mode: multiply;
         }
 
-        /* RIGHT LOGIN SIDE */
+        /* LOGIN SIDE */
         .login-heading {
             color: #173C50;
             font-size: 32px;
@@ -220,7 +220,8 @@ def require_auth():
                 margin-top: 25px;
             }
         }
-        /* SIDEBAR LOGOUT BUTTON */
+
+        /* SIDEBAR LOGOUT */
         [data-testid="stSidebar"] div.stButton > button {
             background: linear-gradient(120deg, #173C50, #258F89);
             color: #FFFFFF;
@@ -237,6 +238,7 @@ def require_auth():
             border: 1px solid #42B9A5;
             transform: translateY(-2px);
         }
+        
         </style>
         """, unsafe_allow_html=True)
 
@@ -285,56 +287,180 @@ def require_auth():
             </div>
             """)
 
-            with st.form("login_form"):
+            # LOGIN / REGISTRATION SWITCH
+            if "auth_mode" not in st.session_state:
+                st.session_state.auth_mode = "login"
 
-                email = st.text_input(
-                    "Email Address",
-                    placeholder="Enter your email"
-                )
+            login_tab, signup_tab = st.columns(2)
 
-                password = st.text_input(
-                    "Password",
-                    type="password",
-                    placeholder="Enter your password"
-                )
-
-                submitted = st.form_submit_button(
+            with login_tab:
+                if st.button(
                     "Sign In",
-                    use_container_width=True
-                )
+                    use_container_width=True,
+                    type="primary" if st.session_state.auth_mode == "login" else "secondary",
+                    key="show_login"
+                ):
+                    st.session_state.auth_mode = "login"
+                    st.rerun()
 
-            if submitted:
+            with signup_tab:
+                if st.button(
+                    "Create a New Account",
+                    use_container_width=True,
+                    type="primary" if st.session_state.auth_mode == "signup" else "secondary",
+                    key="show_signup"
+                ):
+                    st.session_state.auth_mode = "signup"
+                    st.rerun()
 
-                if not email.strip() or not password:
-                    st.warning(
-                        "Please enter both email and password."
+            # SIGN IN FORM
+            if st.session_state.auth_mode == "login":
+
+                with st.form("login_form"):
+
+                    email = st.text_input(
+                        "Email Address",
+                        placeholder="Enter your email"
                     )
 
-                else:
-                    try:
-                        supabase = get_supabase()
+                    password = st.text_input(
+                        "Password",
+                        type="password",
+                        placeholder="Enter your password"
+                    )
 
-                        response = supabase.auth.sign_in_with_password({
-                            "email": email.strip(),
-                            "password": password
-                        })
+                    submitted = st.form_submit_button(
+                        "Sign In",
+                        use_container_width=True
+                    )
 
-                        st.session_state.user = response.user
-                        st.rerun()
+                if submitted:
 
-                    except Exception as e:
-                        st.error(
-                            f"Login failed: {type(e).__name__}: {str(e)}"
+                    if not email.strip() or not password:
+                        st.warning(
+                            "Please enter both email and password."
                         )
+
+                    else:
+                        try:
+                            supabase = get_supabase()
+
+                            response = supabase.auth.sign_in_with_password({
+                                "email": email.strip(),
+                                "password": password
+                            })
+
+                            st.session_state.user = response.user
+                            st.session_state.pop("auth_mode", None)
+                            st.rerun()
+
+                        except Exception as e:
+                            st.error(
+                                f"Login failed: {type(e).__name__}: {str(e)}"
+                            )
+
+            # CREATE ACCOUNT FORM
+            else:
+
+                st.markdown("### Create your SmartVitals account")
+
+                st.caption(
+                    "Register using any valid email address."
+                )
+
+                with st.form("signup_form"):
+
+                    full_name = st.text_input(
+                        "Full Name",
+                        placeholder="Enter your full name"
+                    )
+
+                    signup_email = st.text_input(
+                        "Email Address",
+                        placeholder="Enter your email"
+                    )
+
+                    signup_password = st.text_input(
+                        "Password",
+                        type="password",
+                        placeholder="Create a password"
+                    )
+
+                    confirm_password = st.text_input(
+                        "Confirm Password",
+                        type="password",
+                        placeholder="Re-enter your password"
+                    )
+
+                    signup_submitted = st.form_submit_button(
+                        "Create Account",
+                        use_container_width=True
+                    )
+
+                if signup_submitted:
+
+                    if not full_name.strip():
+                        st.warning("Please enter your full name.")
+
+                    elif not signup_email.strip():
+                        st.warning("Please enter your email address.")
+
+                    elif not re.match(
+                        r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
+                        signup_email.strip()
+                    ):
+                        st.warning("Please enter a valid email address.")
+
+                    elif len(signup_password) < 8:
+                        st.warning(
+                            "Password must contain at least 8 characters."
+                        )
+
+                    elif signup_password != confirm_password:
+                        st.warning("Passwords do not match.")
+
+                    else:
+                        try:
+                            supabase = get_supabase()
+
+                            response = supabase.auth.sign_up({
+                                "email": signup_email.strip(),
+                                "password": signup_password,
+                                "options": {
+                                    "data": {
+                                        "full_name": full_name.strip()
+                                    }
+                                }
+                            })
+
+                            if response.user:
+                                st.success(
+                                    "Account created successfully. "
+                                    "If email confirmation is enabled, "
+                                    "check your inbox to confirm your account."
+                                )
+
+                                st.session_state.auth_mode = "login"
+
+                            else:
+                                st.info(
+                                    "Registration submitted. "
+                                    "Please check your email if confirmation is required."
+                                )
+
+                        except Exception as e:
+                            st.error(
+                                f"Registration failed: {type(e).__name__}: {str(e)}"
+                            )
 
             st.html("""
             <div class="login-footer">
-                Authorised Access Only
+                SMARTVITALS
                 <br>
                 Student Health Analytics Dashboard
             </div>
             """)
-        
+
         st.stop()
 
     # AUTHENTICATED USER

@@ -7,3 +7,4 @@ supabase
 numpy
 Pillow
 sarvamai
+requests

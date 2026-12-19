@@ -1,11 +1,11 @@
 import os
 import io
-import base64
 from pathlib import Path
 
 from sarvamai import SarvamAI
 
-# LOAD API KEY FROM .env
+
+# LOAD API KEY FROM LOCAL .ENV OR STREAMLIT CLOUD SECRETS
 def load_env_file():
     env_path = (
         Path(__file__).resolve().parent
@@ -13,33 +13,45 @@ def load_env_file():
         / ".env"
     )
 
-    if not env_path.exists():
-        return
+    if env_path.exists():
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
 
-    for line in env_path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
 
-        if not line or line.startswith("#") or "=" not in line:
-            continue
+            key, value = line.split("=", 1)
 
-        key, value = line.split("=", 1)
-        os.environ.setdefault(
-            key.strip(),
-            value.strip().strip('"').strip("'")
-        )
+            os.environ.setdefault(
+                key.strip(),
+                value.strip().strip('"').strip("'")
+            )
 
 
 load_env_file()
 
 
-# SARVAM CLIENT
-def get_sarvam_client():
+def get_sarvam_api_key():
     api_key = os.environ.get("SARVAM_API_KEY")
 
     if not api_key:
-        raise ValueError("SARVAM_API_KEY is missing from .env.")
+        try:
+            import streamlit as st
+            api_key = st.secrets.get("SARVAM_API_KEY")
+        except Exception:
+            pass
 
-    return SarvamAI(api_subscription_key=api_key)
+    if not api_key:
+        raise ValueError("SARVAM_API_KEY is missing.")
+
+    return api_key
+
+
+# SARVAM CLIENT
+def get_sarvam_client():
+    return SarvamAI(
+        api_subscription_key=get_sarvam_api_key()
+    )
 
 
 # SPEECH TO TEXT
@@ -72,32 +84,3 @@ def transcribe_audio(audio_file, language_code=None):
         "transcript": response.transcript,
         "language_code": response.language_code
     }
-
-
-# TEXT TO SPEECH
-def text_to_speech(text, language_code="en-IN"):
-
-    if not text or not text.strip():
-        raise ValueError("Text cannot be empty.")
-
-    if language_code != "en-IN":
-        raise ValueError(
-            "Sarvam Bulbul TTS currently does not document Assamese support."
-        )
-
-    if len(text) > 2500:
-        raise ValueError("Text exceeds the 2500-character TTS limit.")
-
-    client = get_sarvam_client()
-
-    response = client.text_to_speech.convert(
-        text=text,
-        language_code=language_code,
-        model="bulbul:v4-flash",
-        speaker="simran_en_customer"
-    )
-
-    if not response.audios:
-        raise RuntimeError("Sarvam did not return any audio.")
-
-    return base64.b64decode(response.audios[0])

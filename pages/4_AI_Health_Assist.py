@@ -3,7 +3,6 @@ import streamlit as st
 import pandas as pd
 from google import genai
 from voice_assistant import process_voice_question
-from speech_service import transcribe_audio, text_to_speech
 
 from auth import require_auth
 from components.loading import load_with_spinner
@@ -530,7 +529,7 @@ if question or voice_question:
             if voice_question and audio_response:
                 st.audio(
                     audio_response,
-                    format="audio/mp3"
+                    format="audio/wav"
                 )
 
     except Exception as e:
