@@ -55,7 +55,7 @@ def require_auth():
         from styles.theme import apply_theme
         apply_theme()
 
-        logo_path = ASSETS_DIR / "smartvitals_icon.png"
+        logo_path = ASSETS_DIR / "smartvitals_icon.PNG"
         watermark_path = ASSETS_DIR / "watermark.jpg"
 
         logo_html = ""
